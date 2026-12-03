@@ -1,0 +1,3 @@
+This directory contains the runtime portion of academic-figures.
+Source project: https://github.com/docsor1212/academic-figures
+The source project README identifies the project as MIT licensed.
