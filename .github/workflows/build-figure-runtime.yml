@@ -1,0 +1,115 @@
+name: Build academic figure runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Runtime version
+        required: true
+        default: 1.0.0
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-2025
+            platform: win32-x64
+          - os: macos-13
+            platform: darwin-x64
+          - os: macos-14
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build Windows x64 runtime
+        if: matrix.platform == 'win32-x64'
+        shell: pwsh
+        run: ./scripts/build-figure-runtime.ps1 -Version '${{ inputs.version }}'
+      - name: Build macOS runtime
+        if: startsWith(matrix.platform, 'darwin-')
+        shell: bash
+        env:
+          RUNTIME_VERSION: ${{ inputs.version }}
+          RUNTIME_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/academic-figures-runtime"
+          engine="$stage/academic-figures"
+          rm -rf "$stage"; mkdir -p "$engine/scripts" "$engine/templates"
+          uv python install 3.12.4 --install-dir "$RUNNER_TEMP/python" --no-bin
+          pyroot="$(find "$RUNNER_TEMP/python" -maxdepth 1 -type d -name 'cpython-*' -print -quit)"
+          test -n "$pyroot"
+          cp -R "$pyroot"/. "$stage"/
+          python="$stage/bin/python3"
+          if [ ! -x "$python" ]; then python="$stage/bin/python"; fi
+          uv pip install --python "$python" --break-system-packages --no-cache -r academic-figures-runtime/requirements-runtime.lock
+          cp academic-figures-runtime/scripts/*.py "$engine/scripts/"
+          cp academic-figures-runtime/scripts/*.json "$engine/scripts/"
+          cp academic-figures-runtime/templates/*.json "$engine/templates/"
+          cp academic-figures-runtime/NOTICE.txt "$engine/"
+          printf '{"labels":["语文","数学"],"series":{"测试":[85,92]}}\n' > "$stage/smoke-test-data.json"
+          "$python" "$engine/scripts/gen_figure.py" -t bar -d "$stage/smoke-test-data.json" -o "$stage/smoke-test.png" --cjk
+          rm "$stage/smoke-test-data.json" "$stage/smoke-test.png"
+          tar -czf "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.tar.gz" -C "$stage" .
+          sha256sum "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.tar.gz" > "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: academic-figures-${{ matrix.platform }}-${{ inputs.version }}
+          path: dist/figure-runtime/academic-figures-${{ matrix.platform }}-${{ inputs.version }}.*
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: academic-figures-*-${{ inputs.version }}
+          path: dist/figure-runtime
+          merge-multiple: true
+      - name: Generate manifest with verified archive hashes
+        env:
+          RUNTIME_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re
+          folder = pathlib.Path('dist/figure-runtime')
+          version = os.environ['RUNTIME_VERSION']
+          platforms = {}
+          for platform, extension in [('win32-x64', 'zip'), ('darwin-x64', 'tar.gz'), ('darwin-arm64', 'tar.gz')]:
+              name = f'academic-figures-{platform}-{version}.{extension}'
+              archive = folder / name
+              if not archive.is_file():
+                  raise SystemExit(f'Missing runtime archive: {name}')
+              expected = re.findall(r'(?i)\b[0-9a-f]{64}\b', (folder / f'{name}.sha256').read_text())
+              if not expected or hashlib.sha256(archive.read_bytes()).hexdigest() != expected[-1].lower():
+                  raise SystemExit(f'SHA-256 validation failed: {name}')
+              platforms[platform] = {'url': name, 'sha256': expected[-1].lower()}
+          (folder / 'manifest.json').write_text(json.dumps({'version': version, 'platforms': platforms}, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: academic-figures-release-assets-${{ inputs.version }}
+          path: dist/figure-runtime/*
+
+  publish:
+    needs: assemble
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: academic-figures-release-assets-${{ inputs.version }}
+          path: dist/figure-runtime
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: figures-v${{ inputs.version }}
+          name: Academic Figures Runtime ${{ inputs.version }}
+          body: |
+            Portable Python and academic plotting runtimes for Education Workbench.
+
+            Platforms: Windows x64, macOS Intel x64, macOS Apple Silicon arm64.
+          files: dist/figure-runtime/*
+          generate_release_notes: false
