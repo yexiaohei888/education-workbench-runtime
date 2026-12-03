@@ -52,8 +52,10 @@ jobs:
           printf '{"labels":["语文","数学"],"series":{"测试":[85,92]}}\n' > "$stage/smoke-test-data.json"
           "$python" "$engine/scripts/gen_figure.py" -t bar -d "$stage/smoke-test-data.json" -o "$stage/smoke-test.png" --cjk
           rm "$stage/smoke-test-data.json" "$stage/smoke-test.png"
-          tar -czf "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.tar.gz" -C "$stage" .
-          sha256sum "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.tar.gz" > "academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.sha256"
+          mkdir -p dist/figure-runtime
+          archive="dist/figure-runtime/academic-figures-$RUNTIME_PLATFORM-$RUNTIME_VERSION.tar.gz"
+          tar -czf "$archive" -C "$stage" .
+          sha256sum "$archive" > "$archive.sha256"    
       - uses: actions/upload-artifact@v4
         with:
           name: academic-figures-${{ matrix.platform }}-${{ inputs.version }}
