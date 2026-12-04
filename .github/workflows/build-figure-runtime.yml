@@ -45,7 +45,9 @@ jobs:
           cp -R "$pyroot"/. "$stage"/
           python="$stage/bin/python3"
           if [ ! -x "$python" ]; then python="$stage/bin/python"; fi
-          uv pip install --python "$python" --break-system-packages --no-cache -r academic-figures-runtime/requirements.txt
+          uv pip install --python "$python" --break-system-packages --no-cache \
+            "matplotlib>=3.5" "numpy>=1.21" "scipy>=1.7" \
+            "pymupdf==1.26.7" "openpyxl>=3.0" -v
           cp academic-figures-runtime/scripts/*.py "$engine/scripts/"
           cp academic-figures-runtime/scripts/*.json "$engine/scripts/"
           cp academic-figures-runtime/templates/*.json "$engine/templates/"
